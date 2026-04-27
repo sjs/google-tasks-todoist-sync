@@ -1,0 +1,12 @@
+services:
+    sync:
+        build: .
+        restart: unless-stopped
+        env_file:
+            - .env
+        ports:
+            - "8085:8085"
+        volumes:
+            - ./data:/app/data
+            - ./config:/app/config:ro
+        command: php bin/worker.php
