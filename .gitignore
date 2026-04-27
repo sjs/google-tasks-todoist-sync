@@ -1,0 +1,5 @@
+.env
+/vendor
+/data/*
+!/data/.gitkeep
+/config/google-client-secret.json
