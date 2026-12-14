@@ -10,12 +10,15 @@ use Throwable;
 
 class SyncService
 {
+    /**
+     * @param DestinationClientInterface[] $destinations
+     */
     public function __construct(
         private array $config,
         private Logger $logger,
         private StateStore $state,
         private GoogleTasksClientFactory $googleFactory,
-        private TodoistClient $todoist
+        private array $destinations
     ) {
     }
 
@@ -49,6 +52,10 @@ class SyncService
             foreach ($this->getOpenTasks($service, $list->getId()) as $task) {
                 if (!$task->getId()) {
                     continue;
+                }
+
+                foreach ($this->destinations as $destination) {
+                    $this->state->markDestinationProcessed($account['name'], $list->getId(), $task->getId(), $destination->getName(), null, 'baseline');
                 }
 
                 $this->state->markProcessed($account['name'], $list->getId(), $task->getId(), null, 'baseline');
@@ -94,26 +101,116 @@ class SyncService
             return;
         }
 
-        $payload = $this->buildTodoistPayload($accountName, $taskListTitle, $task);
-
         if (!$this->config['live_mode']) {
-            $this->logger->info('[dry-run] Would create Todoist task from ' . $accountName . ': ' . $title);
+            $destinationNames = implode(', ', array_map(fn (DestinationClientInterface $destination): string => $destination->getName(), $this->destinations));
+            $this->logger->info('[dry-run] Would create task in [' . $destinationNames . '] from ' . $accountName . ': ' . $title);
+
+            foreach ($this->destinations as $destination) {
+                $this->state->markDestinationProcessed($accountName, $taskListId, $taskId, $destination->getName(), null, 'dry-run');
+            }
+
             $this->state->markProcessed($accountName, $taskListId, $taskId, null, 'dry-run');
             return;
         }
 
+        $createdIds = [];
+
         try {
-            $created = $this->todoist->createTask($payload);
-            $todoistTaskId = isset($created['id']) ? (string)$created['id'] : null;
+            foreach ($this->destinations as $destination) {
+                $destinationName = $destination->getName();
+
+                if ($this->state->isDestinationProcessed($accountName, $taskListId, $taskId, $destinationName)) {
+                    $this->logger->info('Skipping already-created ' . $destinationName . ' task for Google task: ' . $title);
+                    continue;
+                }
+
+                $payload = $this->buildDestinationPayload($destinationName, $accountName, $taskListTitle, $task);
+                $created = $destination->createTask($payload);
+                $destinationTaskId = isset($created['id']) ? (string)$created['id'] : null;
+
+                $this->state->markDestinationProcessed($accountName, $taskListId, $taskId, $destinationName, $destinationTaskId, 'migrated');
+                $createdIds[] = $destinationName . ':' . ($destinationTaskId ?: 'unknown');
+            }
+
             $this->completeGoogleTask($service, $taskListId, $taskId);
-            $this->state->markProcessed($accountName, $taskListId, $taskId, $todoistTaskId, 'migrated');
-            $this->logger->info('Migrated and completed Google task: ' . $title);
+            $this->state->markProcessed($accountName, $taskListId, $taskId, implode(',', $createdIds), 'migrated');
+            $this->logger->info('Migrated to enabled destinations and completed Google task: ' . $title);
         } catch (Throwable $e) {
             $this->logger->error('Failed to migrate Google task "' . $title . '": ' . $e->getMessage());
         }
     }
 
+    private function buildDestinationPayload(string $destination, string $accountName, string $taskListTitle, Task $task): array
+    {
+        return match ($destination) {
+            'todoist' => $this->buildTodoistPayload($accountName, $taskListTitle, $task),
+            'ticktick' => $this->buildTickTickPayload($accountName, $taskListTitle, $task),
+            default => [],
+        };
+    }
+
     private function buildTodoistPayload(string $accountName, string $taskListTitle, Task $task): array
+    {
+        $payload = [
+            'content' => trim((string)$task->getTitle()),
+            'description' => $this->buildDescription($accountName, $taskListTitle, $task),
+        ];
+
+        if ($this->config['todoist_project_id']) {
+            $payload['project_id'] = $this->config['todoist_project_id'];
+        }
+
+        if ($this->config['todoist_section_id']) {
+            $payload['section_id'] = $this->config['todoist_section_id'];
+        }
+
+        $dueDate = $this->googleDueToDate($task->getDue());
+
+        if ($dueDate) {
+            $payload['due_date'] = $dueDate;
+        }
+
+        return $payload;
+    }
+
+    private function buildTickTickPayload(string $accountName, string $taskListTitle, Task $task): array
+    {
+        $payload = [
+            'title' => trim((string)$task->getTitle()),
+            'content' => $this->buildDescription($accountName, $taskListTitle, $task),
+        ];
+
+        if ($this->config['ticktick_project_id']) {
+            $payload['projectId'] = $this->config['ticktick_project_id'];
+        }
+
+        $dueDate = $this->googleDueToDate($task->getDue());
+
+        if ($dueDate) {
+            $timeZone = new DateTimeZone($this->config['timezone']);
+            $now = new DateTimeImmutable('now', $timeZone);
+
+            if ($dueDate === $now->format('Y-m-d')) {
+                $dueDateTime = $now->modify('+6 hours');
+
+                if ($dueDateTime->format('Y-m-d') !== $now->format('Y-m-d')) {
+                    $dueDateTime = $now->setTime(23, 59, 0);
+                }
+
+                $payload['dueDate'] = $this->dateTimeToTickTickDueDate($dueDateTime);
+                $payload['allDay'] = false;
+            } else {
+                $payload['dueDate'] = $this->dateToTickTickAllDayDueDate($dueDate);
+                $payload['allDay'] = true;
+            }
+
+            $payload['timeZone'] = $this->config['timezone'];
+        }
+
+        return $payload;
+    }
+
+    private function buildDescription(string $accountName, string $taskListTitle, Task $task): string
     {
         $descriptionParts = [
             'Migrated from ' . $accountName,
@@ -132,26 +229,7 @@ class SyncService
             $descriptionParts[] = 'Google position: ' . $task->getPosition();
         }
 
-        $payload = [
-            'content' => trim((string)$task->getTitle()),
-            'description' => implode("\n\n", $descriptionParts),
-        ];
-
-        if ($this->config['todoist_project_id']) {
-            $payload['project_id'] = $this->config['todoist_project_id'];
-        }
-
-        if ($this->config['todoist_section_id']) {
-            $payload['section_id'] = $this->config['todoist_section_id'];
-        }
-
-        $dueDate = $this->googleDueToTodoistDueDate($task->getDue());
-
-        if ($dueDate) {
-            $payload['due_date'] = $dueDate;
-        }
-
-        return $payload;
+        return implode("\n\n", $descriptionParts);
     }
 
     private function completeGoogleTask(Tasks $service, string $taskListId, string $taskId): void
@@ -210,7 +288,7 @@ class SyncService
         return $tasks;
     }
 
-    private function googleDueToTodoistDueDate(?string $googleDue): ?string
+    private function googleDueToDate(?string $googleDue): ?string
     {
         if (!$googleDue) {
             return null;
@@ -225,5 +303,18 @@ class SyncService
         } catch (Throwable) {
             return null;
         }
+    }
+
+    private function dateToTickTickAllDayDueDate(string $date): string
+    {
+        $timeZone = new DateTimeZone($this->config['timezone']);
+        $dateTime = new DateTimeImmutable($date . ' 23:59:00', $timeZone);
+
+        return $this->dateTimeToTickTickDueDate($dateTime);
+    }
+
+    private function dateTimeToTickTickDueDate(DateTimeImmutable $dateTime): string
+    {
+        return $dateTime->format('Y-m-d\TH:i:s.000O');
     }
 }

@@ -1,8 +1,8 @@
-# Google Tasks to Todoist Sync
+# Google Tasks to Todoist/TickTick Sync
 
-Dockerized PHP service that polls two Google accounts for active Google Tasks, recreates new tasks in Todoist, then marks the original Google Tasks completed.
+Dockerized PHP service that polls two Google accounts for active Google Tasks, recreates new tasks in Todoist and/or TickTick, then marks the original Google Tasks completed.
 
-The Todoist task description includes:
+Each migrated task description/content includes:
 
 ```text
 Migrated from googleaccountname
@@ -12,8 +12,8 @@ Migrated from googleaccountname
 
 1. Poll each configured Google account and all task lists.
 2. Look for `needsAction` Google Tasks that have not already been processed.
-3. Create the task in Todoist.
-4. Only after Todoist returns success, mark the Google Task completed.
+3. Create the task in each enabled destination: Todoist, TickTick, or both.
+4. Only after every enabled destination returns success, mark the Google Task completed.
 5. Store processed Google task IDs in SQLite so restarts do not duplicate tasks.
 
 Google Tasks does not provide a simple personal-task webhook trigger, so this uses safe polling.
@@ -40,7 +40,7 @@ http://localhost:8085/oauth2callback
 config/google-client-secret.json
 ```
 
-### 2. Configure Todoist
+### 2. Configure destinations
 
 Copy `.env.example` to `.env`:
 
@@ -48,15 +48,21 @@ Copy `.env.example` to `.env`:
 cp .env.example .env
 ```
 
-Set:
+Enable Todoist by setting:
 
 ```env
-TODOIST_API_TOKEN=your_token_here
+TODOIST_API_TOKEN=your_todoist_token_here
 ```
 
 Get the token from Todoist Settings > Integrations > Developer.
 
-Leave `LIVE_MODE=0` until you test.
+Enable TickTick by setting:
+
+```env
+TICKTICK_API_TOKEN=your_ticktick_bearer_token_here
+```
+
+Leave either token blank or comment it out to disable that destination. At least one destination must be enabled. Leave `LIVE_MODE=0` until you test.
 
 ### 3. Build
 
@@ -153,8 +159,8 @@ docker compose run --rm --service-ports sync php bin/google-auth.php "Personal G
 
 ## Notes
 
-- The app intentionally completes the Google Task only after Todoist creation succeeds.
+- The app intentionally completes the Google Task only after every enabled destination succeeds.
 - Completed/deleted Google Tasks are ignored.
-- Subtasks are migrated as regular Todoist tasks. Google Tasks parent/position metadata is added to the description because task-list hierarchy differs between Google Tasks and Todoist.
-- Google Tasks due dates are date-only in most clients, so the migration uses Todoist `due_date` when available.
+- Subtasks are migrated as regular tasks. Google Tasks parent/position metadata is added to the description because task-list hierarchy differs across apps.
+- Google Tasks due dates are date-only through the API, so Todoist receives `due_date` and TickTick receives an all-day `dueDate` when available. TickTick tasks due today are instead scheduled 6 hours from sync time, or at 23:59 today if 6 hours would fall on the next day.
 - Keep `data/*.json`, `data/*.sqlite`, and `.env` private.

@@ -26,13 +26,22 @@ class Config
             }
         }
 
+        $todoistToken = self::optional('TODOIST_API_TOKEN');
+        $ticktickToken = self::optional('TICKTICK_API_TOKEN');
+
+        if (!$todoistToken && !$ticktickToken) {
+            throw new RuntimeException('At least one destination must be enabled. Set TODOIST_API_TOKEN and/or TICKTICK_API_TOKEN.');
+        }
+
         return [
             'root' => $root,
             'live_mode' => self::bool('LIVE_MODE', false),
             'baseline_on_first_run' => self::bool('BASELINE_ON_FIRST_RUN', false),
-            'todoist_api_token' => self::required('TODOIST_API_TOKEN'),
+            'todoist_api_token' => $todoistToken,
             'todoist_project_id' => self::optional('TODOIST_PROJECT_ID'),
             'todoist_section_id' => self::optional('TODOIST_SECTION_ID'),
+            'ticktick_api_token' => $ticktickToken,
+            'ticktick_project_id' => self::optional('TICKTICK_PROJECT_ID'),
             'poll_seconds' => max(10, (int)($_ENV['POLL_SECONDS'] ?? 60)),
             'page_size' => min(100, max(1, (int)($_ENV['PAGE_SIZE'] ?? 100))),
             'timezone' => $_ENV['TIMEZONE'] ?? 'America/Chicago',
@@ -56,7 +65,12 @@ class Config
     private static function optional(string $key): ?string
     {
         $value = trim((string)($_ENV[$key] ?? ''));
-        return $value === '' ? null : $value;
+
+        if ($value === '' || $value === 'replace_me') {
+            return null;
+        }
+
+        return $value;
     }
 
     private static function bool(string $key, bool $default): bool

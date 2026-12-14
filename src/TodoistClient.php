@@ -4,12 +4,17 @@ namespace App;
 
 use RuntimeException;
 
-class TodoistClient
+class TodoistClient implements DestinationClientInterface
 {
     private const BASE_URL = 'https://api.todoist.com/api/v1';
 
     public function __construct(private string $token)
     {
+    }
+
+    public function getName(): string
+    {
+        return 'todoist';
     }
 
     public function createTask(array $payload): array
