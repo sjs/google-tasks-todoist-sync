@@ -195,6 +195,8 @@ class SyncService
 
                 if ($dueDateTime->format('Y-m-d') !== $now->format('Y-m-d')) {
                     $dueDateTime = $now->setTime(23, 59, 0);
+                } else {
+                    $dueDateTime = $dueDateTime->setTime((int)$dueDateTime->format('G'), 0, 0);
                 }
 
                 $payload['dueDate'] = $this->dateTimeToTickTickDueDate($dueDateTime);
