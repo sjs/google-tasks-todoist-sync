@@ -191,7 +191,7 @@ class SyncService
             $now = new DateTimeImmutable('now', $timeZone);
 
             if ($dueDate === $now->format('Y-m-d')) {
-                $dueDateTime = $now->modify('+6 hours');
+                $dueDateTime = $now->modify('+3 hours');
 
                 if ($dueDateTime->format('Y-m-d') !== $now->format('Y-m-d')) {
                     $dueDateTime = $now->setTime(23, 59, 0);

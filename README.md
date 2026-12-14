@@ -162,5 +162,5 @@ docker compose run --rm --service-ports sync php bin/google-auth.php "Personal G
 - The app intentionally completes the Google Task only after every enabled destination succeeds.
 - Completed/deleted Google Tasks are ignored.
 - Subtasks are migrated as regular tasks. Google Tasks parent/position metadata is added to the description because task-list hierarchy differs across apps.
-- Google Tasks due dates are date-only through the API, so Todoist receives `due_date` and TickTick receives an all-day `dueDate` when available. TickTick tasks due today are instead scheduled 6 hours from sync time rounded down to the nearest hour, or at 23:59 today if 6 hours would fall on the next day.
+- Google Tasks due dates are date-only through the API, so Todoist receives `due_date` and TickTick receives an all-day `dueDate` when available. TickTick tasks due today are instead scheduled 3 hours from sync time rounded down to the nearest hour, or at 23:59 today if 3 hours would fall on the next day.
 - Keep `data/*.json`, `data/*.sqlite`, and `.env` private.
